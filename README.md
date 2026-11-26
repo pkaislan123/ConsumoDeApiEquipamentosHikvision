@@ -18,18 +18,52 @@ O projeto implementa nativamente o fluxo de autenticação **HTTP Digest (RFC 26
 
 ## Sumário
 
-1. [Visão Geral e Especificações Técnicas](#visão-geral-e-especificações-técnicas)
-2. [Arquitetura e Fluxo de Autenticação](#arquitetura-e-fluxo-de-autenticação)
-3. [Endpoints ISAPI Consumidos](#endpoints-isapi-consumidos)
-4. [Arquitetura de Software e Funções Principais](#arquitetura-de-software-e-funções-principais)
-5. [Integração e Configuração](#integração-e-configuração)
-6. [Segurança e Cenários de Aplicação](#segurança-e-cenários-de-aplicação)
-7. [Estrutura do Repositório](#estrutura-do-repositório)
-8. [Licença e Contato](#licença-e-contato)
+1. [Objetivo](#objetivo)
+2. [Justificativa Técnica](#justificativa-técnica)
+3. [Cenários de Uso](#cenários-de-uso)
+4. [Especificações Técnicas](#especificações-técnicas)
+5. [Arquitetura e Fluxo de Autenticação](#arquitetura-e-fluxo-de-autenticação)
+6. [Endpoints ISAPI Consumidos](#endpoints-isapi-consumidos)
+7. [Arquitetura de Software e Funções Principais](#arquitetura-de-software-e-funções-principais)
+8. [Integração e Configuração](#integração-e-configuração)
+9. [Segurança e Boas Práticas](#segurança-e-boas-práticas)
+10. [Estrutura do Repositório](#estrutura-do-repositório)
+11. [Licença e Contato](#licença-e-contato)
+12. [Stack Técnica e Tecnologias Utilizadas](#stack-técnica-e-tecnologias-utilizadas)
 
 ---
 
-## Visão Geral e Especificações Técnicas
+## Objetivo
+
+O objetivo deste projeto é disponibilizar um **módulo cliente embarcado em C++ (ESP32 / ESP8266)** capaz de consumir de forma segura, contínua e resiliente a API **Hikvision ISAPI (`SecurityCP`)** em centrais de alarme profissionais Hikvision e PIMA compatíveis.
+
+O componente resolve a comunicação autenticada diretamente em microcontroladores de baixo custo — extraindo em tempo real o estado de **zonas** e **partições** da central para alimentar gateways IoT, rotinas de automação predial ou plataformas remotas de monitoramento.
+
+---
+
+## Justificativa Técnica
+
+Centrais de intrusão corporativas baseadas no padrão ISAPI adotam **HTTP Digest Authentication (RFC 2617)** para impedir o tráfego de senhas em texto plano na rede local. No ecossistema Arduino/ESP, porém, os clientes HTTP nativos não implementam o handshake completo de desafio-resposta (*401 challenge → cálculo MD5 `HA1`/`HA2`/`response` → reenvio autenticado*), levando muitos projetos a dependerem de servidores intermediários pesados (como PCs ou gateways Linux) apenas para consultar o painel.
+
+Este módulo elimina essa camada extra com escolhas voltadas à estabilidade em produção:
+
+- **Handshake RFC 2617 Nativo e Enxuto:** executa parsing dinâmico de `realm` e `nonce`, geração de `cnonce` aleatório e cálculo MD5 diretamente no microcontrolador via `MD5Builder`, sem dependências externas pesadas.
+- **Transporte Polimórfico (`Client&`) com Failover Real:** a rotina unificada `openConnectionGeneric(Client&)` opera identicamente sobre `WiFiClient` e `EthernetClient`, permitindo definir prioridade entre rede cabeada e Wi-Fi com fallback automático por requisição e sem duplicação de código de protocolo.
+- **Operação Contínua sem Travamentos:** o polling não-bloqueante (`millis()`) somado a controle de timeout por inatividade e chamadas explícitas de `yield()` mantém o Watchdog estável mesmo diante de perdas de pacote ou desconexão da central.
+
+---
+
+## Cenários de Uso
+
+| Cenário de Aplicação | Papel do Módulo Embarcado | Resultado Obtido |
+| :--- | :--- | :--- |
+| **Gateways IoT de Segurança Eletrônica** | Consulta zonas e partições da central ISAPI e encaminha eventos normalizados para APIs em nuvem, brokers MQTT ou sistemas SCADA. | Integração de centrais locais a centrais de monitoramento e aplicativos modernos. |
+| **Automação Predial e Industrial** | Dispara rotinas locais (iluminação, climatização, controle de acesso, sirenes auxiliares) a partir do estado de arme/desarme das partições. | Integração direta entre segurança patrimonial e automação de edifícios. |
+| **Supervisão Redundante em Campo** | Opera com prioridade configurável entre Ethernet cabeada e Wi-Fi, alternando automaticamente em caso de queda de link. | Continuidade do monitoramento mesmo em instalações sujeitas a falhas de rede. |
+
+---
+
+## Especificações Técnicas
 
 Equipamentos profissionais de segurança eletrônica (como painéis de intrusão baseados em Hikvision ISAPI) exigem autenticação **HTTP Digest** (*challenge-response*), recurso ausente nas bibliotecas HTTP padrão de microcontroladores de baixo custo. Este módulo encapsula o handshake criptográfico completo, o gerenciamento de sockets com timeout determinístico e a redundância física entre rede cabeada e sem fio em uma implementação enxuta e reutilizável.
 
@@ -155,19 +189,11 @@ byte mac[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED };
 
 ---
 
-## Segurança e Cenários de Aplicação
-
-### Características de Segurança
+## Segurança e Boas Práticas
 
 - **Proteção de Credenciais em Trânsito:** a senha nunca é transmitida em texto claro; apenas o hash MD5 derivado de `HA1`, `nonce`, `nc`, `cnonce` e `HA2` trafega no cabeçalho `Authorization`.
 - **Mitigação de Replay:** cada transação combina o `nonce` emitido pela central com um `cnonce` gerado pelo microcontrolador e o contador `nc`.
 - **Recomendação para Produção:** por operar sobre HTTP/1.1 em rede local, recomenda-se isolar o tráfego em **VLAN dedicada de segurança eletrônica** ou encapsular a comunicação via túnel VPN/TLS quando houver travessia por redes externas.
-
-### Casos de Uso
-
-- **Gateways IoT de Segurança Eletrônica:** ponte entre centrais de intrusão legadas/ISAPI e plataformas de monitoramento em nuvem, MQTT ou SCADA.
-- **Automação Predial e Industrial:** acionamento de rotinas de iluminação, climatização, controle de acesso ou alertas baseados no estado de zonas e partições.
-- **Supervisão Redundante em Campo:** monitoramento contínuo com resiliência automática contra quedas de Wi-Fi ou desconexão de cabo Ethernet.
 
 ---
 
@@ -187,3 +213,13 @@ Distribuído sob a **MIT License** — livre para uso, modificação e distribui
 - **Autor:** Aislan Silva Costa — Sistemas Embarcados, IoT e Segurança Eletrônica
 - **E-mail:** [comprasaislan@gmail.com](mailto:comprasaislan@gmail.com)
 - **LinkedIn:** [linkedin.com/in/aislan-silva-costa-660814341](https://www.linkedin.com/in/aislan-silva-costa-660814341/)
+
+---
+
+## Stack Técnica e Tecnologias Utilizadas
+
+| Categoria | Itens |
+| :--- | :--- |
+| **Hardware** | `ESP32` `ESP8266` `Ethernet W5500 / ENC28J60` `Centrais Hikvision ISAPI` `Centrais PIMA` |
+| **Protocolos** | `Hikvision ISAPI (SecurityCP)` `HTTP/1.1` `HTTP Digest (RFC 2617)` `MD5` `JSON` `TCP/IP` `SPI` |
+| **Tecnologias** | `C++` `Arduino Framework` `Wi-Fi` `Ethernet Failover` `Polimorfismo Client&` `SPIFFS` `EEPROM` `ArduinoJson` `MD5Builder` `Segurança Eletrônica` `IoT` |
