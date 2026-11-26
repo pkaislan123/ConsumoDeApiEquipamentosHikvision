@@ -1,166 +1,189 @@
-🔐 Sistema de Comunicação Segura com Central de Alarme via ESP32 / ESP8266
+# Cliente Embarcado ISAPI (HTTP Digest) — ESP32 / ESP8266
 
-🚀 Projeto de integração IoT com autenticação HTTP Digest (MD5), desenvolvido para comunicação segura entre microcontroladores ESP32 ou ESP8266 e centrais de alarme profissionais PIMA, utilizando Ethernet e Wi-Fi com redundância automática.
+### Integração Segura de Centrais de Alarme Hikvision e PIMA via Wi-Fi e Ethernet com Failover Automático
 
-🧠 Visão Geral do Projeto
+![Plataforma](https://img.shields.io/badge/Plataforma-ESP32%20%7C%20ESP8266-1F3A5F?style=flat-square)
+![Protocolo](https://img.shields.io/badge/Protocolo-Hikvision%20ISAPI-2B4C7E?style=flat-square)
+![Autenticação](https://img.shields.io/badge/Auth-HTTP%20Digest%20RFC%202617-2B4C7E?style=flat-square)
+![Rede](https://img.shields.io/badge/Rede-Wi--Fi%20%2B%20Ethernet%20Failover-334E68?style=flat-square)
+![Licença](https://img.shields.io/badge/Licen%C3%A7a-MIT-1B6B52?style=flat-square)
 
-Este projeto implementa um cliente embarcado capaz de se autenticar em uma API de central de alarme (PIMA) usando autenticação HTTP Digest — o mesmo protocolo usado em sistemas corporativos de segurança eletrônica.
+---
 
-O código foi desenvolvido em C++ no ambiente Arduino, utilizando bibliotecas nativas do ESP32/ESP8266 para garantir estabilidade, segurança e compatibilidade com hardware IoT.
+Módulo embarcado em **C++ (Arduino Framework)** para **ESP32** e **ESP8266** dedicado ao consumo autenticado de APIs **ISAPI (`SecurityCP`)** em centrais de alarme profissionais **Hikvision** e equipamentos **PIMA** compatíveis.
 
-O sistema é capaz de:
+O projeto implementa nativamente o fluxo de autenticação **HTTP Digest (RFC 2617 / MD5)** sobre uma camada de transporte polimórfica (`Client&`), unificando comunicação **Wi-Fi** e **Ethernet** com seleção configurável de prioridade e **failover automático** para monitoramento contínuo de zonas e partições.
 
-🛰️ Comunicar-se via Wi-Fi e Ethernet (com fallback automático)
+---
 
-🔐 Realizar autenticação Digest MD5 com a central
+## Sumário
 
-⚙️ Buscar dados de zonas e partições da central
+1. [Visão Geral e Especificações Técnicas](#visão-geral-e-especificações-técnicas)
+2. [Arquitetura e Fluxo de Autenticação](#arquitetura-e-fluxo-de-autenticação)
+3. [Endpoints ISAPI Consumidos](#endpoints-isapi-consumidos)
+4. [Arquitetura de Software e Funções Principais](#arquitetura-de-software-e-funções-principais)
+5. [Integração e Configuração](#integração-e-configuração)
+6. [Segurança e Cenários de Aplicação](#segurança-e-cenários-de-aplicação)
+7. [Estrutura do Repositório](#estrutura-do-repositório)
+8. [Licença e Contato](#licença-e-contato)
 
-💾 Armazenar logs e parâmetros em SPIFFS / EEPROM
+---
 
-📡 Processar e exibir os resultados em tempo real via Serial Monitor
+## Visão Geral e Especificações Técnicas
 
-⚙️ Especificações Técnicas
-Recurso	Descrição
-🔧 Microcontrolador	ESP32 / ESP8266 (NodeMCU)
-🌐 Comunicação	Ethernet (W5500 ou ENC28J60) + Wi-Fi
-🔐 Autenticação	HTTP Digest (MD5)
-💾 Armazenamento	SPIFFS / EEPROM
-📊 Dados obtidos	Zonas e Partições da central de alarme
-🧰 Ambiente	Arduino IDE
-🧩 Arquitetura do Sistema
-+-----------------------------------------------+
-|                 CENTRAL PIMA                  |
-|  (API HTTP Digest - /ISAPI/SecurityCP/...)    |
-+-------------------------^---------------------+
-                          |
-                 Comunicação Segura
-                          |
-        +--------------------------------+
-        |            ESP32 / ESP8266     |
-        |--------------------------------|
-        | 🔹 Wi-Fi + Ethernet Fallback   |
-        | 🔹 MD5 Digest Authentication   |
-        | 🔹 SPIFFS e EEPROM Storage     |
-        | 🔹 JSON Parsing (ArduinoJson)  |
-        +--------------------------------+
-                          |
-                     Monitor Serial
-                          |
-                 Exibição de Status
+Equipamentos profissionais de segurança eletrônica (como painéis de intrusão baseados em Hikvision ISAPI) exigem autenticação **HTTP Digest** (*challenge-response*), recurso ausente nas bibliotecas HTTP padrão de microcontroladores de baixo custo. Este módulo encapsula o handshake criptográfico completo, o gerenciamento de sockets com timeout determinístico e a redundância física entre rede cabeada e sem fio em uma implementação enxuta e reutilizável.
 
-🧠 Como o Sistema Funciona
+| Parâmetro | Especificação |
+| :--- | :--- |
+| **Microcontroladores** | ESP32 e ESP8266 (compilação condicional via `#ifdef ESP32` / `#elif defined(ESP8266)`) |
+| **Protocolo de Integração** | Hikvision ISAPI — módulo `SecurityCP` sobre HTTP/1.1 (`format=json`) |
+| **Autenticação** | HTTP Digest Authentication (RFC 2617, `algorithm="MD5"`, `qop=auth`, `cnonce` aleatório e contador `nc`) |
+| **Conectividade** | Wi-Fi STA + Ethernet (`ETH.h` nativo no ESP32; `Ethernet.h` W5500/ENC28J60 no ESP8266) |
+| **Redundância de Rede** | Prioridade configurável (`Wi-Fi → Ethernet` ou `Ethernet → Wi-Fi`) com failover automático por requisição |
+| **Abstração de Transporte** | Polimorfismo via referência `Client&` (`openConnectionGeneric`), sem duplicação de código de protocolo |
+| **Ciclo de Sincronização** | Polling não-bloqueante baseado em `millis()` (intervalo de `1500 ms` intercalando zonas e partições) |
+| **Armazenamento Suportado** | `SPIFFS` / `FS` e `EEPROM` para parâmetros de rede, credenciais e persistência local |
 
-1️⃣ Inicialização: O ESP inicia o Wi-Fi e tenta ativar a Ethernet.
-2️⃣ Validação: O código verifica se há uma central configurada e disponível.
-3️⃣ Autenticação:
+---
 
-Envia uma requisição GET sem autenticação.
+## Arquitetura e Fluxo de Autenticação
 
-Recebe o cabeçalho WWW-Authenticate com realm, nonce, qop.
+### Topologia e Redundância de Transporte
 
-Gera um hash MD5 com username:realm:password e um cnonce aleatório.
+```mermaid
+flowchart TB
+    POLL["Agendador Não-Bloqueante (buscarAcoesCentral — 1500 ms)"] --> PRIO{"Prioridade de Rede"}
 
-Envia nova requisição autenticada com Authorization: Digest ....
-4️⃣ Requisição: O sistema acessa as rotas:
+    PRIO -->|Wi-Fi Preferencial| WIFI1["tentarConexaoWiFi (WiFiClient)"]
+    WIFI1 -->|Falha / Timeout| ETH2["Fallback: tentarConexaoEthernet (EthernetClient)"]
 
-/ISAPI/SecurityCP/status/zones?format=json
+    PRIO -->|Ethernet Preferencial| ETH1["tentarConexaoEthernet (EthernetClient)"]
+    ETH1 -->|LinkOFF / Falha| WIFI2["Fallback: tentarConexaoWiFi (WiFiClient)"]
 
-/ISAPI/SecurityCP/status/subSystems?format=json
-5️⃣ Processamento: O ESP decodifica o JSON retornado e processa os dados de status.
+    WIFI1 --> CORE["openConnectionGeneric(Client& client)"]
+    ETH2 --> CORE
+    ETH1 --> CORE
+    WIFI2 --> CORE
 
-🧰 Bibliotecas Utilizadas
+    CORE <-->|HTTP/1.1 + Digest RFC 2617| PANEL["Central de Alarme Hikvision / PIMA (/ISAPI/SecurityCP/...)"]
+    CORE -->|Payload JSON Extraído| PARSE["processarStatusCentral(carga)"]
+```
 
-<WiFi.h> / <ESP8266WiFi.h> → Conexão Wi-Fi
+### Sequência do Handshake HTTP Digest (RFC 2617)
 
-<Ethernet.h> / <ETH.h> → Conexão Ethernet
+```mermaid
+sequenceDiagram
+    participant ESP as ESP32 / ESP8266
+    participant API as Central ISAPI (Hikvision / PIMA)
 
-<ArduinoJson.h> → Processamento JSON
+    ESP->>API: GET /ISAPI/SecurityCP/status/zones?format=json (sem auth)
+    API-->>ESP: 401 Unauthorized + WWW-Authenticate (realm, nonce, qop="auth")
+    Note over ESP: Extrai realm e nonce; gera cnonce (8 chars) e nc (00000001)
+    Note over ESP: Calcula HA1, HA2 e response via MD5Builder
+    ESP->>API: GET /ISAPI/SecurityCP/status/zones?format=json + Authorization: Digest ...
+    API-->>ESP: 200 OK + Payload JSON (status de zonas / partições)
+    Note over ESP: Isola JSON entre chaves e aciona processarStatusCentral()
+```
 
-<MD5Builder.h> → Geração do hash MD5
+O cálculo criptográfico executado em `getDigestAuth()` segue estritamente o esquema `qop=auth` da RFC 2617:
 
-<EEPROM.h> → Armazenamento de variáveis persistentes
+```text
+HA1      = MD5( username : realm : password )
+HA2      = MD5( HTTP_METHOD : request_uri )
+response = MD5( HA1 : nonce : nc : cnonce : auth : HA2 )
+```
 
-<SPIFFS.h> → Sistema de arquivos embarcado
+---
 
-<ArduinoHttpClient.h> → Requisições HTTP
+## Endpoints ISAPI Consumidos
 
-⚡ Instalação e Execução
-🔹 1. Configurar o ambiente
+| Recurso | Endpoint | Método | Retorno | Finalidade |
+| :--- | :--- | :--- | :--- | :--- |
+| **Zonas** | `/ISAPI/SecurityCP/status/zones?format=json` | `GET` | JSON | Monitoramento em tempo real do estado de cada zona (aberta, fechada, violada, bypass, falha). |
+| **Partições** | `/ISAPI/SecurityCP/status/subSystems?format=json` | `GET` | JSON | Consulta do estado operacional dos subsistemas/partições (armado, desarmado, alarme ativo). |
 
-Baixe e instale o Arduino IDE (versão mais recente).
+---
 
-Instale o pacote ESP32/ESP8266 em Ferramentas > Placa > Gerenciador de Placas.
+## Arquitetura de Software e Funções Principais
 
-Adicione as bibliotecas necessárias em Sketch > Incluir Biblioteca > Gerenciar Bibliotecas....
+### Decisões Técnicas de Implementação
 
-🔹 2. Configurar o Wi-Fi
+- **Unificação Polimórfica de Socket (`Client&`):** em vez de duplicar a máquina de estados HTTP Digest para cada interface física, `openConnectionGeneric(Client& client, const char* tipoConexao)` recebe a classe base `Client&` do ecossistema Arduino, operando de forma transparente sobre `WiFiClient` e `EthernetClient`.
+- **Estabilidade do Watchdog Timer:** laços de leitura de resposta utilizam controle de timeout por inatividade (`TEMPO_ISPEIRA`) aliado a chamadas explícitas de `yield()`, evitando resets por *Task Watchdog* em redes lentas ou instáveis.
+- **Portabilidade ESP32 / ESP8266:** diretivas de pré-processamento selecionam automaticamente as pilhas de rede e sistema de arquivos correspondentes a cada arquitetura (`ETH.h`/`SPIFFS.h` no ESP32; `Ethernet.h`/`FS.h` no ESP8266).
+- **Extração Limpa de Payload:** após o recebimento da resposta autenticada, o delimitador JSON (`{` até o último `}`) é isolado diretamente do stream HTTP antes do repasse ao parser da aplicação.
 
-No início do código, altere as credenciais:
+### Mapa de Funções (`ConsumoDeApiHikvision.ino`)
 
-const char* WIFI_SSID = "Seu_SSID";
+| Função | Responsabilidade |
+| :--- | :--- |
+| `buscarAcoesCentral()` | Controla o ciclo periódico não-bloqueante (`1500 ms`), validando pré-requisitos e disparando consultas de zonas e partições. |
+| `buscarAcoes(bool isParticao)` | Seleciona o endpoint ISAPI alvo, avalia a prioridade de rede e executa failover automático entre Wi-Fi e Ethernet. |
+| `tentarConexaoWiFi()` / `tentarConexaoEthernet()` | Wrappers de verificação de link físico/conectividade que delegam o transporte para a rotina genérica. |
+| `openConnectionGeneric(Client&, const char*)` | Executa o fluxo HTTP/1.1 em duas etapas (requisição inicial, captura de `WWW-Authenticate`, reenvio autenticado e extração do JSON). |
+| `getDigestAuth(...)` | Constrói o cabeçalho `Authorization: Digest` completo com hashes `HA1`, `HA2` e `response` via `MD5Builder`. |
+| `exractParam(...)` / `getCNonce(int)` | Parser leve de atributos do desafio `WWW-Authenticate` e gerador de `cnonce` alfanumérico. |
+| `connectWiFi()` / `connectEthernet()` | Rotinas de inicialização e diagnóstico de IP/link das interfaces de rede no boot. |
+
+---
+
+## Integração e Configuração
+
+### Dependências
+
+| Biblioteca | Uso no Módulo |
+| :--- | :--- |
+| `WiFi.h` / `ESP8266WiFi.h` | Conectividade Wi-Fi STA |
+| `ETH.h` / `Ethernet.h` | Conectividade Ethernet (nativa no ESP32; W5500/ENC28J60 no ESP8266) |
+| `MD5Builder.h` | Cálculo dos hashes MD5 do protocolo HTTP Digest |
+| `ArduinoJson.h` | Desserialização das respostas JSON da central |
+| `ArduinoHttpClient.h` | Suporte auxiliar a cliente HTTP |
+| `SPIFFS.h` / `FS.h` e `EEPROM.h` | Persistência de credenciais, configurações e logs locais |
+
+### Parâmetros de Rede no Sketch
+
+Ajuste os parâmetros de conectividade local em `ConsumoDeApiHikvision.ino`:
+
+```cpp
+const char* WIFI_SSID     = "Seu_SSID";
 const char* WIFI_PASSWORD = "Sua_Senha";
+byte mac[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED };
+```
 
-🔹 3. Configurar a Central
+> [!NOTE]
+> **Acoplamento ao Firmware Hospedeiro:** `ConsumoDeApiHikvision.ino` concentra o núcleo de comunicação ISAPI extraído de um firmware maior de gateway de segurança. Para compilação standalone ou integração em outro projeto, declare no escopo global as credenciais e estado da central (`enderecoIpCentralGlobal`, `portaCentralGlobal`, `usuarioCentralGlobal`, `senhaCentralGlobal`, `TEMPO_ISPEIRA`, flags de estado de interface/configuração) e implemente os hooks `validarDadosCentral()` e `processarStatusCentral(String carga)`.
 
-Defina no código:
+---
 
-String enderecoIpCentralGlobal = "192.168.0.100";  // IP da central PIMA
-String portaCentralGlobal = "80";                  // Porta HTTP
-String usuarioCentralGlobal = "admin";             // Usuário
-String senhaCentralGlobal = "12345";               // Senha
+## Segurança e Cenários de Aplicação
 
-🔹 4. Upload do Código
+### Características de Segurança
 
-1️⃣ Conecte o ESP via USB.
-2️⃣ Selecione a placa correta em Ferramentas > Placa.
-3️⃣ Clique em Carregar (Upload).
+- **Proteção de Credenciais em Trânsito:** a senha nunca é transmitida em texto claro; apenas o hash MD5 derivado de `HA1`, `nonce`, `nc`, `cnonce` e `HA2` trafega no cabeçalho `Authorization`.
+- **Mitigação de Replay:** cada transação combina o `nonce` emitido pela central com um `cnonce` gerado pelo microcontrolador e o contador `nc`.
+- **Recomendação para Produção:** por operar sobre HTTP/1.1 em rede local, recomenda-se isolar o tráfego em **VLAN dedicada de segurança eletrônica** ou encapsular a comunicação via túnel VPN/TLS quando houver travessia por redes externas.
 
-🔹 5. Monitoramento
+### Casos de Uso
 
-Abra o Serial Monitor com baud rate de 115200.
-Você verá logs como:
+- **Gateways IoT de Segurança Eletrônica:** ponte entre centrais de intrusão legadas/ISAPI e plataformas de monitoramento em nuvem, MQTT ou SCADA.
+- **Automação Predial e Industrial:** acionamento de rotinas de iluminação, climatização, controle de acesso ou alertas baseados no estado de zonas e partições.
+- **Supervisão Redundante em Campo:** monitoramento contínuo com resiliência automática contra quedas de Wi-Fi ou desconexão de cabo Ethernet.
 
-✅ Conectado ao Wi-Fi com sucesso!
-buscando por zonas via wifi
-reposta por zonas: { "zones": [ ... ] }
+---
 
-🧩 Funções-Chave
-Função	Descrição
-buscarAcoesCentral()	Controla o ciclo de requisições para zonas e partições
-buscarAcoes(bool isParticao)	Requisição genérica com fallback de rede
-openConnectionEth() / openConnectionWifi()	Conexões HTTP autenticadas
-getDigestAuth()	Gera o cabeçalho HTTP Digest completo
-processarStatusCentral()	Interpreta e processa a resposta JSON
-💡 Aplicações Práticas
+## Estrutura do Repositório
 
-✅ Monitoramento remoto de centrais de alarme
-✅ Gateways IoT para segurança eletrônica
-✅ Automação predial e industrial
-✅ Integração com sistemas em nuvem
+| Arquivo | Descrição |
+| :--- | :--- |
+| [`ConsumoDeApiHikvision.ino`](./ConsumoDeApiHikvision.ino) | Módulo principal com cliente HTTP Digest (RFC 2617), abstração `Client&` e failover Wi-Fi/Ethernet |
+| [`README.md`](./README.md) | Documentação técnica da arquitetura, protocolo e integração |
 
-🔒 Segurança e Confiabilidade
+---
 
-Este projeto implementa autenticação segura Digest (MD5), garantindo que:
+## Licença e Contato
 
-As senhas nunca são enviadas em texto puro.
+Distribuído sob a **MIT License** — livre para uso, modificação e distribuição mantendo os créditos originais.
 
-Cada requisição usa um nonce e cnonce aleatórios.
-
-Os dados são transmitidos com integridade garantida.
-
- 
-
-👨‍💻 Autor
-
-Aislan Silva Costa
-Engenheiro de Sistemas Embarcados • Especialista em IoT e Segurança Eletrônica
-📧 Contato: comprasaislan@gmail.com
-
-🪪 Licença
-
-Este projeto é distribuído sob a licença MIT, permitindo uso, modificação e distribuição livre, desde que os devidos créditos sejam mantidos.
-
-🏷️ Hashtags
-
-#IoT #ESP32 #ESP8266 #Arduino #SegurancaEletronica #HTTPDigest #MD5 #Ethernet #Automacao #PIMA #Ciberseguranca #DesenvolvimentoEmbarcado #Tecnologia #Inovacao #OpenSource
+- **Autor:** Aislan Silva Costa — Sistemas Embarcados, IoT e Segurança Eletrônica
+- **E-mail:** [comprasaislan@gmail.com](mailto:comprasaislan@gmail.com)
+- **LinkedIn:** [linkedin.com/in/aislan-silva-costa-660814341](https://www.linkedin.com/in/aislan-silva-costa-660814341/)
